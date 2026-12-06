@@ -4,8 +4,9 @@ This is the Asciiverse packaging of Dungeon Crawl Stone Soup (DCSS), the
 open-source roguelike by Linley Henzell (Linley's Dungeon Crawl, 1997) and
 the Stone Soup team since 2006, GPL-2.0-or-later (see LICENSE). Upstream is
 [crawl/crawl](https://github.com/crawl/crawl), remote `upstream`; branch
-`asciiverse` starts at its tag `0.34.1` (2026-03-15, the latest stable
-release on 2026-10-17) and carries our commits on top.
+`asciiverse` started at its tag `0.34.1` (2026-03-15) and carries our
+commits on top; built from tag `0.35.0` (2026-12-03), merged on
+2026-12-06.
 
 Only the console (ncurses) game is built: no tiles, no webtiles. The source
 is `crawl-ref/source`; Lua, SQLite and zlib are crawl's own bundled copies

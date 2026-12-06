@@ -16,7 +16,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
-version="${CRAWL_VERSION:-0.34.1}"
+version="${CRAWL_VERSION:-0.35.0}"
 
 for c in lua sqlite zlib; do
   [ -f "crawl-ref/source/contrib/$c/Makefile" ] || [ -f "crawl-ref/source/contrib/$c/src/Makefile" ] || {

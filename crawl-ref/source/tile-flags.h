@@ -28,6 +28,10 @@ enum tile_flags : unsigned long long
 
     TILE_FLAG_NET          = 0x00800000ULL,
     TILE_FLAG_WEB          = 0x01000000ULL,
+
+    TILE_FLAG_S_UNDER_GOOD     = 0x100000000000000ULL,
+    TILE_FLAG_S_UNDER_ARTEFACT = 0x200000000000000ULL,
+
     // Other icons were previously stored here. Lots of space now.
     // Different levels of poison are mutually exclusive, so we can encode them in 2 bits.
     TILE_FLAG_POISON_MASK  = 0x1800000000000000ULL,
@@ -63,8 +67,10 @@ enum tile_flags : unsigned long long
 
     //// Background flags
 
-    TILE_FLAG_MM_UNSEEN    = 0x00020000ULL,
-    TILE_FLAG_UNSEEN       = 0x00040000ULL,
+    TILE_FLAG_MM_UNSEEN        = 0x00020000ULL,
+    TILE_FLAG_UNSEEN           = 0x00040000ULL,
+    TILE_FLAG_INVIS            = 0x04000000000ULL,
+    TILE_FLAG_REMEMBERED_INVIS = 0x08000000000ULL,
 
     // 3 mutually exclusive flags for cursors.
     TILE_FLAG_CURSOR1      = 0x00180000ULL,
@@ -90,7 +96,8 @@ enum tile_flags : unsigned long long
     TILE_FLAG_TENTACLE_STARSPAWN = 0x0800000000ULL,
     TILE_FLAG_TENTACLE_VINE      = 0x1000000000ULL,
 
-    TILE_FLAG_RAMPAGE = 0x02000000000ULL,
+    TILE_FLAG_RAMPAGE         = 0x01000000000ULL,
+    TILE_FLAG_RAMPAGE_INSTANT = 0x02000000000ULL,
 
     // Starspawn tentacle overlays. Obviated by the above.
     // 0x04000000000ULL was TILE_FLAG_STARSPAWN_NE

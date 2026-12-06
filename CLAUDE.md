@@ -7,9 +7,9 @@ every one in PATCHES.md.
 
 - Remotes: `upstream` is github.com/crawl/crawl, `origin` is
   github.com/theasciiverse/crawl.
-- Branch `asciiverse` = upstream tag `0.34.1` plus our commits.
-- Release: tag `v0.34.1-av.<n>` and push it. For a new upstream version,
-  rebase onto its tag and change the default `CRAWL_VERSION` in
+- Branch `asciiverse` = upstream tag `0.35.0` plus our commits.
+- Release: tag `v0.35.0-av.<n>` and push it. For a new upstream version,
+  merge its tag (never rebase) and change the default `CRAWL_VERSION` in
   `asciiverse/build.sh` (CI takes it from the tag).
 - Source is `crawl-ref/source`. Lua, SQLite and zlib are submodules:
   `git submodule update --init --depth 1 crawl-ref/source/contrib/lua

@@ -32,7 +32,7 @@
 vector<Note> note_list;
 int last_screen_turn = -1;
 
-static bool _is_highest_skill(int skill)
+bool is_highest_skill(int skill)
 {
     for (int i = 0; i < NUM_SKILLS; ++i)
     {
@@ -44,7 +44,7 @@ static bool _is_highest_skill(int skill)
     return true;
 }
 
-static bool _is_noteworthy_hp(int hp, int maxhp)
+bool is_noteworthy_hp(int hp, int maxhp)
 {
     return hp > 0 && Options.note_hp_percent
            && hp <= (maxhp * Options.note_hp_percent) / 100;
@@ -145,7 +145,7 @@ static bool _is_noteworthy(const Note& note)
 
     // HP noteworthiness is handled in its own function.
     if (note.type == NOTE_HP_CHANGE
-        && !_is_noteworthy_hp(note.first, note.second))
+        && !is_noteworthy_hp(note.first, note.second))
     {
         return false;
     }
@@ -153,8 +153,11 @@ static bool _is_noteworthy(const Note& note)
     // Skills are always noteworthy in order to construct the skill_gains table
     // in the chardump. The options to control display are used in
     // Note::hidden().
-    if (note.type == NOTE_GAIN_SKILL || note.type == NOTE_LOSE_SKILL)
+    if (note.type == NOTE_GAIN_SKILL || note.type == NOTE_LOSE_SKILL
+        || note.type == NOTE_START_SKILL)
+    {
         return true;
+    }
 
     if (note.type == NOTE_DUNGEON_LEVEL_CHANGE)
         return _is_noteworthy_dlevel(note.place);
@@ -291,6 +294,10 @@ string Note::describe(bool when, bool where, bool what) const
             result << "Donated " << first << " gold piece"
                    << (first == 1 ? "" : "s") << " to Zin";
             break;
+        case NOTE_START_SKILL:
+            result << "Started with skill level " << second
+                   << " in " << skill_name(static_cast<skill_type>(first));
+            break;
         case NOTE_GAIN_SKILL:
             result << "Reached skill level " << second
                    << " in " << skill_name(static_cast<skill_type>(first));
@@ -367,8 +374,8 @@ string Note::describe(bool when, bool where, bool what) const
         case NOTE_XOM_EFFECT:
             result << "XOM: " << name;
 #if defined(DEBUG_XOM) || defined(NOTE_DEBUG_XOM)
-            // If debugging, also take note of piety and tension.
-            result << " (piety: " << first;
+            // If debugging, also take note of severity and tension.
+            result << " (severity: " << first;
             if (second >= 0)
                 result << ", tension: " << second;
             result << ")";
@@ -454,12 +461,14 @@ string Note::describe(bool when, bool where, bool what) const
 
 bool Note::hidden() const
 {
+    if (type == NOTE_START_SKILL)
+        return !Options.note_starting_skills;
     // Hide skill gains that are not enabled by options.
     if (type == NOTE_GAIN_SKILL || type == NOTE_LOSE_SKILL)
     {
         return !(Options.note_all_skill_levels
                  || second <= 27 && Options.note_skill_levels[second]
-                 || Options.note_skill_max && _is_highest_skill(first));
+                 || Options.note_skill_max && is_highest_skill(first));
     }
     // Hide gems being shattered by default.
     if (type == NOTE_GEM_LOST)

@@ -65,6 +65,7 @@
 #include "notes.h"
 #include "options.h"
 #include "output.h"
+#include "player-reacts.h"
 #include "player-stats.h"
 #include "potion.h"
 #include "prompt.h"
@@ -99,6 +100,7 @@
 #include "unicode.h"
 #include "view.h"
 #include "wiz-dgn.h"
+#include "xom.h"
 
 struct generic_cost
 {
@@ -170,6 +172,9 @@ skill_type invo_skill(god_type god)
     {
         case GOD_KIKUBAAQUDGHA:
             return SK_NECROMANCY;
+
+        case GOD_SIF_MUNA:
+            return SK_SPELLCASTING;
 
 #if TAG_MAJOR_VERSION == 34
         case GOD_PAKELLAS:
@@ -321,8 +326,9 @@ struct ability_def
 
 static int _lookup_ability_slot(ability_type abil);
 static spret _do_ability(const ability_def& abil, bool fail, dist *target,
-                         bolt& beam);
-static void _finalize_ability_costs(const ability_def& abil, int mp_cost, int hp_cost);
+                         bolt& beam, int piety_cost, int mp_cost, int hp_cost);
+static void _finalize_ability_costs(const ability_def& abil, int piety_cost,
+                                    int mp_cost, int hp_cost);
 
 static vector<ability_def> &_get_ability_list()
 {
@@ -459,7 +465,7 @@ static vector<ability_def> &_get_ability_list()
         { ABIL_KIKU_UNEARTH_WRETCHES, "Unearth Wretches",
             3, 0, 5, -1, {fail_basis::invo, 40, 5, 20}, abflag::none },
         { ABIL_KIKU_SIGN_OF_RUIN, "Sign of Ruin",
-            5, 0, 4, -1, {fail_basis::invo, 60, 5, 20}, abflag::target },
+            5, 0, 4, LOS_MAX_RANGE, {fail_basis::invo, 60, 5, 20}, abflag::target },
         { ABIL_KIKU_GIFT_CAPSTONE_SPELLS, "Receive Forbidden Knowledge",
             0, 0, 0, -1, {fail_basis::invo}, abflag::none },
         { ABIL_KIKU_BLESS_WEAPON, "Brand Weapon With Pain",
@@ -515,11 +521,13 @@ static vector<ability_def> &_get_ability_list()
 
         // Sif Muna
         { ABIL_SIF_MUNA_CHANNEL_ENERGY, "Channel Magic",
-            0, 0, 2, -1, {fail_basis::invo, 60, 4, 25}, abflag::none },
+            0, 0, 3, -1, {fail_basis::invo, 65, 4, 25}, abflag::none },
         { ABIL_SIF_MUNA_FORGET_SPELL, "Forget Spell",
             0, 0, 8, -1, {fail_basis::invo}, abflag::none },
         { ABIL_SIF_MUNA_DIVINE_EXEGESIS, "Divine Exegesis",
-            0, 0, 12, -1, {fail_basis::invo, 80, 4, 25}, abflag::none },
+            0, 0, 12, -1, {fail_basis::invo, 100, 4, 25}, abflag::none },
+        { ABIL_SIF_MUNA_REPEAT_EXEGESIS, "Repeat Exegesis",
+            0, 0, 3, -1, {fail_basis::invo}, abflag::none },
 
         // Trog
         { ABIL_TROG_BERSERK, "Berserk",
@@ -528,17 +536,19 @@ static vector<ability_def> &_get_ability_list()
             0, 0, 2, -1, {fail_basis::invo, piety_breakpoint(2), 0, 1},
             abflag::none },
         { ABIL_TROG_BROTHERS_IN_ARMS, "Brothers in Arms",
-            0, 0, 5, -1, {fail_basis::invo, piety_breakpoint(5), 0, 1},
+            0, 0, 6, -1, {fail_basis::invo, 88, 0, 2},
             abflag::none },
 
         // Elyvilon
         { ABIL_ELYVILON_PURIFICATION, "Purification",
             2, 0, 2, -1, {fail_basis::invo, 20, 5, 20}, abflag::conf_ok },
-        { ABIL_ELYVILON_HEAL_OTHER, "Heal Other",
-            2, 0, 2, -1, {fail_basis::invo, 40, 5, 20}, abflag::none },
+        { ABIL_ELYVILON_PACIFY, "Pacify",
+            2, 0, 2, LOS_MAX_RANGE, {fail_basis::invo, 40, 5, 20}, abflag::target },
         { ABIL_ELYVILON_HEAL_SELF, "Heal Self",
             2, 0, 3, -1, {fail_basis::invo, 40, 5, 20}, abflag::none },
-        { ABIL_ELYVILON_DIVINE_VIGOUR, "Divine Vigour",
+        { ABIL_ELYVILON_DIVINE_ALMS, "Divine Alms",
+            3, 0, 0, -1, {fail_basis::invo, 40, 5, 20}, abflag::target },
+        { ABIL_ELYVILON_AURA_OF_VIGOUR, "Aura of Vigour",
             0, 0, 6, -1, {fail_basis::invo, 80, 4, 25}, abflag::none },
 
         // Lugonu
@@ -574,18 +584,18 @@ static vector<ability_def> &_get_ability_list()
 
         // Beogh
         { ABIL_BEOGH_DISMISS_APOSTLE_1, "Dismiss Apostle #1",
-            0, 0, 0, -1, {fail_basis::invo}, abflag::none },
+            0, 0, 0, -1, {fail_basis::invo}, abflag::silence_ok },
         { ABIL_BEOGH_DISMISS_APOSTLE_2, "Dismiss Apostle #2",
-            0, 0, 0, -1, {fail_basis::invo}, abflag::none },
+            0, 0, 0, -1, {fail_basis::invo}, abflag::silence_ok },
         { ABIL_BEOGH_DISMISS_APOSTLE_3, "Dismiss Apostle #3",
-            0, 0, 0, -1, {fail_basis::invo}, abflag::none },
+            0, 0, 0, -1, {fail_basis::invo}, abflag::silence_ok },
         { ABIL_BEOGH_SMITING, "Smiting",
             3, 0, 2, LOS_MAX_RANGE,
             {fail_basis::invo, 40, 5, 20}, abflag::none },
         { ABIL_BEOGH_RECALL_APOSTLES, "Recall Apostles",
             2, 0, 0, -1, {fail_basis::invo, 30, 6, 20}, abflag::none },
         { ABIL_BEOGH_RECRUIT_APOSTLE, "Recruit Apostle",
-            0, 0, 0, -1, {fail_basis::invo}, abflag::none },
+            0, 0, 0, -1, {fail_basis::invo}, abflag::silence_ok },
         { ABIL_BEOGH_BLOOD_FOR_BLOOD, "Blood for Blood",
             8, 0, 20, -1, {fail_basis::invo, 70, 4, 25}, abflag::none },
 
@@ -617,16 +627,16 @@ static vector<ability_def> &_get_ability_list()
             10, 0, 12, -1, {fail_basis::invo, 80, 4, 25}, abflag::none },
 
         // Ashenzari
-        { ABIL_ASHENZARI_CURSE, "Curse Item",
+        { ABIL_ASHENZARI_BIND, "Ritual of Binding",
             0, 0, 0, -1, {fail_basis::invo}, abflag::none },
-        { ABIL_ASHENZARI_UNCURSE, "Shatter the Chains",
+        { ABIL_ASHENZARI_SHATTER, "Shatter the Chains",
             0, 0, 0, -1, {fail_basis::invo}, abflag::curse },
 
         // Dithmenos
         { ABIL_DITHMENOS_SHADOWSLIP, "Shadowslip",
             4, 60, 4, -1, {fail_basis::invo, 50, 6, 30}, abflag::instant },
         { ABIL_DITHMENOS_APHOTIC_MARIONETTE, "Aphotic Marionette",
-            5, 0, 3, -1, {fail_basis::invo, 60, 4, 25}, abflag::target },
+            5, 0, 3, LOS_MAX_RANGE, {fail_basis::invo, 60, 4, 25}, abflag::target },
         { ABIL_DITHMENOS_PRIMORDIAL_NIGHTFALL, "Primordial Nightfall",
             8, 0, 13, -1, {fail_basis::invo, 80, 4, 25}, abflag::none },
 
@@ -680,7 +690,7 @@ static vector<ability_def> &_get_ability_list()
             0, 0, 0, -1, {fail_basis::invo}, abflag::none },
 
         // Gozag
-        { ABIL_GOZAG_POTION_PETITION, "Potion Petition",
+        { ABIL_GOZAG_PURCHASE_BLESSING, "Purchase Blessing",
             0, 0, 0, -1, {fail_basis::invo}, abflag::gold },
         { ABIL_GOZAG_CALL_MERCHANT, "Call Merchant",
             0, 0, 0, -1, {fail_basis::invo}, abflag::gold },
@@ -713,19 +723,19 @@ static vector<ability_def> &_get_ability_list()
             2, 0, 0, -1, {fail_basis::invo}, abflag::none },
         { ABIL_HEPLIAKLQANA_TRANSFERENCE, "Transference",
             2, 0, 3, LOS_MAX_RANGE, {fail_basis::invo, 40, 5, 20},
-            abflag::none },
+            abflag::target },
         { ABIL_HEPLIAKLQANA_IDEALISE, "Idealise",
             4, 0, 4, -1, {fail_basis::invo, 60, 4, 25}, abflag::none },
 
         { ABIL_HEPLIAKLQANA_TYPE_KNIGHT, "Ancestor Life: Knight",
             0, 0, 0, -1, {fail_basis::invo}, abflag::none },
-        { ABIL_HEPLIAKLQANA_TYPE_BATTLEMAGE, "Ancestor Life: Battlemage",
+        { ABIL_HEPLIAKLQANA_TYPE_ELEMENTALIST, "Ancestor Life: Elementalist",
             0, 0, 0, -1, {fail_basis::invo}, abflag::none },
         { ABIL_HEPLIAKLQANA_TYPE_HEXER, "Ancestor Life: Hexer",
             0, 0, 0, -1, {fail_basis::invo}, abflag::none },
 
         { ABIL_HEPLIAKLQANA_IDENTITY, "Ancestor Identity",
-            0, 0, 0, -1, {fail_basis::invo}, abflag::instant },
+            0, 0, 0, -1, {fail_basis::invo}, abflag::instant | abflag::silence_ok },
 
         // Wu Jian
         { ABIL_WU_JIAN_SERPENTS_LASH, "Serpent's Lash",
@@ -745,8 +755,12 @@ static vector<ability_def> &_get_ability_list()
         { ABIL_IGNIS_RISING_FLAME, "Rising Flame",
             0, 0, 0, -1, {fail_basis::invo}, abflag::none },
 
-        { ABIL_RENOUNCE_RELIGION, "Renounce Religion",
+        // Xom
+        { ABIL_XOM_CHAOS_EISEGESIS, "Chaos Eisegesis",
             0, 0, 0, -1, {fail_basis::invo}, abflag::none },
+
+        { ABIL_RENOUNCE_RELIGION, "Renounce Religion",
+            0, 0, 0, -1, {fail_basis::invo}, abflag::silence_ok },
         { ABIL_CONVERT_TO_BEOGH, "Convert to Beogh",
             0, 0, 0, -1, {fail_basis::invo}, abflag::conf_ok },
 #ifdef WIZARD
@@ -760,6 +774,22 @@ static vector<ability_def> &_get_ability_list()
 
     };
     return Ability_List;
+}
+
+static const ability_def& get_ability_def(ability_type abil)
+{
+    static map<ability_type, ability_def> abil_map;
+
+    // Initialize map on first lookup.
+    if (abil_map.empty())
+        for (const ability_def &ab_def : _get_ability_list())
+            abil_map.insert(make_pair(ab_def.ability, ab_def));
+
+    const ability_def* def = map_find(abil_map, abil);
+    if (def)
+        return *def;
+    else
+        return _get_ability_list()[0];
 }
 
 static map<ability_type, spell_type> breath_to_spell =
@@ -778,15 +808,6 @@ static map<ability_type, spell_type> breath_to_spell =
 spell_type draconian_breath_to_spell(ability_type abil)
 {
     return breath_to_spell[abil];
-}
-
-static const ability_def& get_ability_def(ability_type abil)
-{
-    for (const ability_def &ab_def : _get_ability_list())
-        if (ab_def.ability == abil)
-            return ab_def;
-
-    return _get_ability_list()[0];
 }
 
 vector<ability_type> get_defined_abilities()
@@ -923,8 +944,8 @@ int get_gold_cost(ability_type ability)
     {
     case ABIL_GOZAG_CALL_MERCHANT:
         return gozag_price_for_shop(true);
-    case ABIL_GOZAG_POTION_PETITION:
-        return GOZAG_POTION_PETITION_AMOUNT;
+    case ABIL_GOZAG_PURCHASE_BLESSING:
+        return GOZAG_PURCHASE_BLESSING_COST;
     case ABIL_GOZAG_BRIBE_BRANCH:
         return GOZAG_BRIBE_AMOUNT;
     default:
@@ -951,6 +972,13 @@ static string _ashenzari_curse_text()
            + ")";
 }
 
+static int _xom_eisegesis_max_contam()
+{
+    const int lv = spell_difficulty(static_cast<spell_type>(you.props[EISEGESIS_SPELL].get_int()));
+    int lv_diff = pow(max(0, lv * 7 / 2 - you.experience_level), 1.4) * 10;
+    return 350 + lv_diff;
+}
+
 const string make_cost_description(ability_type ability)
 {
     const ability_def& abil = get_ability_def(ability);
@@ -969,7 +997,10 @@ const string make_cost_description(ability_type ability)
     if (ability == ABIL_CACOPHONY)
         ret += ", Noise";
 
-    if (ability == ABIL_ASHENZARI_CURSE
+    if (ability == ABIL_XOM_CHAOS_EISEGESIS)
+        ret += make_stringf(", Contam (up to %d%%)", _xom_eisegesis_max_contam() / 10);
+
+    if (ability == ABIL_ASHENZARI_BIND
         && !you.props[CURSE_KNOWLEDGE_KEY].get_vector().empty())
     {
         ret += ", ";
@@ -1015,17 +1046,13 @@ const string make_cost_description(ability_type ability)
     }
 
     if (abil.flags & abflag::curse)
-        ret += ", Cursed item";
+        ret += ", Bound item";
 
     if (abil.flags & abflag::gold)
     {
         const int amount = get_gold_cost(ability);
         if (amount)
             ret += make_stringf(", %d Gold", amount);
-        else if (ability == ABIL_GOZAG_POTION_PETITION)
-            ret += ", Free";
-        else
-            ret += ", Gold";
     }
 
     if (abil.flags & abflag::sacrifice)
@@ -1089,8 +1116,6 @@ static const string _detailed_cost_description(ability_type ability)
         int gold_amount = get_gold_cost(ability);
         if (gold_amount)
             ret << gold_amount;
-        else if (ability == ABIL_GOZAG_POTION_PETITION)
-            ret << "free";
         else
             ret << "variable";
     }
@@ -1098,7 +1123,7 @@ static const string _detailed_cost_description(ability_type ability)
     if (abil.flags & abflag::curse)
     {
         have_cost = true;
-        ret << "\nOne cursed item";
+        ret << "\nOne bound item";
     }
 
     if (abil.flags & abflag::torchlight)
@@ -1106,6 +1131,13 @@ static const string _detailed_cost_description(ability_type ability)
         have_cost = true;
         ret << "\nTorchlight";
     }
+
+    if (abil.ability == ABIL_XOM_CHAOS_EISEGESIS)
+    {
+        have_cost = true;
+        ret << "\nMagic contamination";
+    }
+
     if (!have_cost)
         ret << "nothing.";
 
@@ -1199,7 +1231,8 @@ ability_type fixup_ability(ability_type ability)
         else
             return ability;
 
-    case ABIL_ELYVILON_HEAL_OTHER:
+    case ABIL_ELYVILON_PACIFY:
+    case ABIL_ELYVILON_DIVINE_ALMS:
     case ABIL_TSO_SUMMON_DIVINE_WARRIOR:
     case ABIL_TROG_BROTHERS_IN_ARMS:
     case ABIL_GOZAG_BRIBE_BRANCH:
@@ -1209,13 +1242,8 @@ ability_type fixup_ability(ability_type ability)
         else
             return ability;
 
-    case ABIL_SIF_MUNA_CHANNEL_ENERGY:
-        if (you.get_mutation_level(MUT_HP_CASTING))
-            return ABIL_NON_ABILITY;
-        return ability;
-
-    case ABIL_SIF_MUNA_FORGET_SPELL:
-        if (you.get_mutation_level(MUT_INNATE_CASTER))
+    case ABIL_SIF_MUNA_REPEAT_EXEGESIS:
+        if (!you.duration[DUR_EXEGESIS])
             return ABIL_NON_ABILITY;
         return ability;
 
@@ -1257,6 +1285,18 @@ ability_type fixup_ability(ability_type ability)
         if (you.has_mutation(MUT_MAKHLEB_MARK_FANATIC))
             return ability;
         return ABIL_NON_ABILITY;
+
+    case ABIL_HEPLIAKLQANA_TYPE_KNIGHT:
+    case ABIL_HEPLIAKLQANA_TYPE_ELEMENTALIST:
+    case ABIL_HEPLIAKLQANA_TYPE_HEXER:
+        if (you.props.exists(HEPLIAKLQANA_ALLY_TYPE_KEY))
+            return ABIL_NON_ABILITY;
+        return ability;
+
+    case ABIL_NEMELEX_DRAW_STACK:
+        if (you.props[NEMELEX_STACK_KEY].get_vector().empty())
+            return ABIL_NON_ABILITY;
+        return ability;
 
     default:
         return ability;
@@ -1366,6 +1406,18 @@ string ability_name(ability_type ability, bool dbname)
                                     mutation_name(makhleb_ability_to_mutation(ability)));
             }
 
+        case ABIL_SIF_MUNA_REPEAT_EXEGESIS:
+            if (dbname || !you.props.exists(EXEGESIS_SPELL))
+                return "Repeat Exegesis";
+            else
+                return make_stringf("Recast %s", spell_title(static_cast<spell_type>(you.props[EXEGESIS_SPELL].get_int())));
+
+        case ABIL_XOM_CHAOS_EISEGESIS:
+            if (dbname || !you.props.exists(EISEGESIS_SPELL))
+                return "Chaos Eisegesis";
+            else
+                return make_stringf("Eisegesis: %s", spell_title(static_cast<spell_type>(you.props[EISEGESIS_SPELL].get_int())));
+
         default:
             return get_ability_def(ability).name;
     }
@@ -1389,15 +1441,14 @@ static string _curse_desc()
     if (curses.empty())
         return "";
 
-    return "\nIf you bind an item with this curse Ashenzari will enhance "
+    return "\nIf you bind an item with this ritual Ashenzari will enhance "
            "the following skills:\n"
-           + comma_separated_fn(curses.begin(), curses.end(), desc_curse_skills,
-                                ".\n", ".\n") + ".";
+           +  desc_curse_skills(curses) + ".";
 }
 
 static string _desc_sac_mut(const CrawlStoreValue &mut_store)
 {
-    return mut_upgrade_summary(static_cast<mutation_type>(mut_store.get_int()));
+    return innate_mut_upgrade_summary(static_cast<mutation_type>(mut_store.get_int()));
 }
 
 static string _sacrifice_desc(const ability_type ability)
@@ -1573,7 +1624,7 @@ string get_ability_desc(const ability_type ability, bool need_title)
 
     switch (ability)
     {
-        case ABIL_ASHENZARI_CURSE:
+        case ABIL_ASHENZARI_BIND:
             lookup += _curse_desc();
             break;
 
@@ -1595,6 +1646,33 @@ string get_ability_desc(const ability_type ability, bool need_title)
         }
         break;
 
+        case ABIL_SIF_MUNA_REPEAT_EXEGESIS:
+        {
+            unwind_var<bool> exegesis(you.divine_exegesis, true);
+            spell_type spell = static_cast<spell_type>(you.props[EXEGESIS_SPELL].get_int());
+            const char* spell_name = spell_title(spell);
+            lookup = getLongDescription(make_stringf("%s spell", spell_name));
+            lookup += player_spell_desc(spell);
+        }
+        break;
+
+        case ABIL_XOM_CHAOS_EISEGESIS:
+        {
+            unwind_var<bool> exegesis(you.chaos_eisegesis, true);
+
+            lookup = getLongDescription(name + " ability");
+
+            spell_type spell = static_cast<spell_type>(you.props[EISEGESIS_SPELL].get_int());
+            const char* spell_name = spell_title(spell);
+            lookup += "\n";
+            lookup += getLongDescription(make_stringf("%s spell", spell_name));
+            lookup += player_spell_desc(spell);
+
+            lookup += make_stringf("\nUsing this now could inflict up to %d%% magic contamination.",
+                                   _xom_eisegesis_max_contam() / 10);
+        }
+        break;
+
         default:
         break;
     }
@@ -1610,7 +1688,8 @@ string get_ability_desc(const ability_type ability, bool need_title)
 
     if (damage_str != "")
         lookup += make_stringf("Damage: %s\n ", damage_str.c_str());
-    lookup += make_stringf("Range: %s\n", range_str.c_str());
+    if (range_str != "")
+        lookup += make_stringf("Range: %s\n", range_str.c_str());
 
     ostringstream res;
     if (need_title)
@@ -1837,7 +1916,7 @@ static bool _check_ability_possible(const ability_def& abil, bool quiet = false)
     if (you.is_silenced())
     {
         talent tal = get_talent(abil.ability);
-        if (tal.is_invocation && abil.ability != ABIL_RENOUNCE_RELIGION)
+        if (tal.is_invocation && !(abil.flags & abflag::silence_ok))
         {
             if (!quiet)
             {
@@ -1989,7 +2068,7 @@ static bool _check_ability_possible(const ability_def& abil, bool quiet = false)
         }
         return true;
 
-    case ABIL_ELYVILON_DIVINE_VIGOUR:
+    case ABIL_ELYVILON_AURA_OF_VIGOUR:
         if (you.duration[DUR_DIVINE_VIGOUR])
         {
             if (!quiet)
@@ -2038,6 +2117,7 @@ static bool _check_ability_possible(const ability_def& abil, bool quiet = false)
         return true;
 
     case ABIL_SIF_MUNA_DIVINE_EXEGESIS:
+    case ABIL_SIF_MUNA_REPEAT_EXEGESIS:
         return can_cast_spells(quiet);
 
     case ABIL_FEDHAS_WALL_OF_BRIARS:
@@ -2159,6 +2239,9 @@ static bool _check_ability_possible(const ability_def& abil, bool quiet = false)
 
     case ABIL_HOP:
         return _can_hop(quiet);
+
+    case ABIL_BESTIAL_TAKEDOWN:
+        return _can_movement_ability(quiet);
 
     case ABIL_INVENT_GIZMO:
     {
@@ -2306,8 +2389,8 @@ static bool _check_ability_possible(const ability_def& abil, bool quiet = false)
         }
         return true;
 
-    case ABIL_GOZAG_POTION_PETITION:
-        return gozag_setup_potion_petition(quiet);
+    case ABIL_GOZAG_PURCHASE_BLESSING:
+        return gozag_setup_purchase_blessing(quiet);
 
     case ABIL_GOZAG_CALL_MERCHANT:
         return gozag_setup_call_merchant(quiet);
@@ -2324,10 +2407,11 @@ static bool _check_ability_possible(const ability_def& abil, bool quiet = false)
         }
         return true;
 
-        // only available while your ancestor is alive.
+    // only available while your ancestor is alive.
     case ABIL_HEPLIAKLQANA_IDEALISE:
     case ABIL_HEPLIAKLQANA_RECALL:
     case ABIL_HEPLIAKLQANA_TRANSFERENCE:
+    {
         if (hepliaklqana_ancestor() == MID_NOBODY)
         {
             if (!quiet)
@@ -2337,7 +2421,26 @@ static bool _check_ability_possible(const ability_def& abil, bool quiet = false)
             }
             return false;
         }
+
+        const monster* ancestor = hepliaklqana_ancestor_mon();
+        if (abil.ability != ABIL_HEPLIAKLQANA_RECALL)
+        {
+            if (!ancestor || !you.can_see(*ancestor))
+            {
+                if (!quiet)
+                    mprf("%s is not nearby!", hepliaklqana_ally_name().c_str());
+                return false;
+            }
+        }
+        else if (companions_are_adjacent())
+        {
+            if (!quiet)
+                mprf("%s is already by your side!", ancestor->name(DESC_THE).c_str());
+            return false;
+        }
+
         return true;
+    }
 
     case ABIL_WU_JIAN_SERPENTS_LASH:
         if (you.attribute[ATTR_SERPENTS_LASH])
@@ -2465,6 +2568,22 @@ static bool _check_ability_possible(const ability_def& abil, bool quiet = false)
         }
         return true;
 
+    case ABIL_BEOGH_RECALL_APOSTLES:
+    {
+        if (companions_are_adjacent())
+        {
+            if (!quiet)
+            {
+                if (get_num_apostles() > 1)
+                    mpr("Your apostles are already by your side.");
+                else
+                    mpr("Your apostle is already by your side.");
+            }
+            return false;
+        }
+        return true;
+    }
+
     case ABIL_BEOGH_BLOOD_FOR_BLOOD:
         if (you.duration[DUR_BLOOD_FOR_BLOOD])
         {
@@ -2562,7 +2681,7 @@ private:
 
 static vector<string> _desc_slouch_damage(const monster_info& mi)
 {
-    if (!monster_at(mi.pos) || !you.can_see(*monster_at(mi.pos)))
+    if (!monster_at(mi.pos) || !you.aware_of(*monster_at(mi.pos)))
         return vector<string>{};
     else if (!is_slouchable(mi.pos))
         return vector<string>{make_stringf("not susceptible")};
@@ -2641,6 +2760,8 @@ unique_ptr<targeter> find_ability_targeter(ability_type ability)
     case ABIL_CHEIBRIADOS_TIME_BEND:
     case ABIL_USKAYAW_STOMP:
         return make_unique<targeter_maybe_radius>(&you, LOS_NO_TRANS, 1, 0, 1);
+    case ABIL_MAKHLEB_VESSEL_OF_SLAUGHTER:
+        return make_unique<targeter_radius>(&you, LOS_SOLID, 3);
 
     // Multiposition:
     case ABIL_SPIDER_JUMP:
@@ -2703,7 +2824,7 @@ unique_ptr<targeter> find_ability_targeter(ability_type ability)
     case ABIL_TROG_HAND:
     case ABIL_ELYVILON_PURIFICATION:
     case ABIL_ELYVILON_HEAL_SELF:
-    case ABIL_ELYVILON_DIVINE_VIGOUR:
+    case ABIL_ELYVILON_AURA_OF_VIGOUR:
     case ABIL_LUGONU_ABYSS_EXIT:
     case ABIL_LUGONU_ABYSS_ENTER:
     case ABIL_NEMELEX_DRAW_DESTRUCTION: // Sometimes targeted, but not always.
@@ -2716,7 +2837,7 @@ unique_ptr<targeter> find_ability_targeter(ability_type ability)
     case ABIL_CHEIBRIADOS_TIME_STEP:
     case ABIL_CHEIBRIADOS_DISTORTION:
     case ABIL_RU_DRAW_OUT_POWER:
-    case ABIL_GOZAG_POTION_PETITION:
+    case ABIL_GOZAG_PURCHASE_BLESSING:
     case ABIL_GOZAG_CALL_MERCHANT:
     case ABIL_HEPLIAKLQANA_RECALL:
     case ABIL_WU_JIAN_SERPENTS_LASH:
@@ -2745,6 +2866,15 @@ unique_ptr<targeter> find_ability_targeter(ability_type ability)
     case ABIL_KIKU_SIGN_OF_RUIN:
         return make_unique<targeter_smite>(&you, LOS_RADIUS, 2, 2);
 
+    case ABIL_HEPLIAKLQANA_TRANSFERENCE:
+        return make_unique<targeter_transference>(have_passive(passive_t::transfer_drain) ? 1 : 0);
+
+    case ABIL_ELYVILON_DIVINE_ALMS:
+        return make_unique<targeter_divine_alms>();
+
+    case ABIL_ELYVILON_PACIFY:
+        return make_unique<targeter_pacify>();
+
     default:
         break;
     }
@@ -2753,6 +2883,7 @@ unique_ptr<targeter> find_ability_targeter(ability_type ability)
     {
         return make_unique<targeter_beam>(&you, ability_range(ability),
                                           ability_to_zap(ability),
+                                          SPELL_NO_SPELL,
                                           _ability_zap_pow(ability), 0, 0);
     }
 
@@ -2820,6 +2951,78 @@ static bool _not_free_religious_ability(ability_type ability)
                    || abil.get_mp_cost() > 0);
 }
 
+bool handle_post_ability_effects(ability_type ability,
+                                 spret ability_result,
+                                 int piety_cost,
+                                 int mp_cost,
+                                 int hp_cost,
+                                 bool is_invocation)
+{
+    const ability_def& abil = get_ability_def(ability);
+
+    switch (ability_result)
+    {
+        case spret::success:
+        {
+            practise_using_ability(abil.ability);
+            _finalize_ability_costs(abil, piety_cost, mp_cost, hp_cost);
+
+            // Ephemeral Shield activates on any invocation with a cost,
+            // even if that's just a cooldown or small amounts of HP.
+            // No rapidly wall-jumping or renaming your ancestor, alas.
+            if (_not_free_religious_ability(abil.ability)
+                && you.has_mutation(MUT_EPHEMERAL_SHIELD))
+            {
+                you.set_duration(DUR_EPHEMERAL_SHIELD, random_range(3, 5));
+                you.redraw_armour_class = true;
+            }
+
+            if (_not_free_religious_ability(abil.ability)
+                && you.unrand_equipped(UNRAND_DRAGONMASK)
+                && there_are_monsters_nearby(true, true, false))
+            {
+                if (x_chance_in_y(10 + 2 * abil.avg_piety_cost(), 100))
+                    _invoke_dragons();
+            }
+
+            xom_end_disguise();
+
+            // XXX: Merge Dismiss Apostle #1/2/3 into a single count
+            ability_type log_type = abil.ability;
+            if (log_type == ABIL_BEOGH_DISMISS_APOSTLE_2
+                || log_type == ABIL_BEOGH_DISMISS_APOSTLE_3)
+            {
+                log_type = ABIL_BEOGH_DISMISS_APOSTLE_1;
+            }
+
+            count_action(is_invocation ? CACT_INVOKE : CACT_ABIL, log_type);
+            return true;
+        }
+        case spret::fail:
+            if (!testbits(abil.flags, abflag::quiet_fail))
+                mpr("You fail to use your ability.");
+            you.turn_is_over = true;
+            if (mp_cost)
+                refund_mp(mp_cost);
+            if (hp_cost)
+                refund_hp(hp_cost);
+            return false;
+        case spret::abort:
+            crawl_state.zero_turns_taken();
+            if (mp_cost)
+                refund_mp(mp_cost);
+            if (hp_cost)
+                refund_hp(hp_cost);
+            return false;
+        case spret::seen_hups:
+            return false;
+        case spret::none:
+        default:
+            die("Weird ability return type");
+            return false;
+    }
+}
+
 bool activate_talent(const talent& tal, dist *target)
 {
     const ability_def& abil = get_ability_def(tal.which);
@@ -2853,7 +3056,8 @@ bool activate_talent(const talent& tal, dist *target)
         args.hitfunc = hitfunc.get();
         args.restricts = testbits(abil.flags, abflag::target) ? DIR_ENFORCE_RANGE
                                                               : DIR_NONE;
-        args.mode = TARG_HOSTILE;
+        args.mode = abil.ability == ABIL_ELYVILON_DIVINE_ALMS ? TARG_FRIEND
+                                                              : TARG_HOSTILE;
         args.range = range;
         args.needs_path = !testbits(abil.flags, abflag::target);
         args.top_prompt = make_stringf("%s: <w>%s</w>",
@@ -2874,6 +3078,8 @@ bool activate_talent(const talent& tal, dist *target)
             // the player interacts with the targeter.
             dithmenos_cache_marionette_viability();
         }
+        else if (abil.ability == ABIL_ELYVILON_PACIFY)
+            args.get_desc_func = bind(desc_pacify_chance, placeholders::_1);
 
         if (abil.failure.base_chance)
         {
@@ -2915,6 +3121,7 @@ bool activate_talent(const talent& tal, dist *target)
     // cancelled.
     const int hp_cost = abil.get_hp_cost();
     const int mp_cost = abil.get_mp_cost();
+    const int piety_cost = abil.piety_cost.cost();
 
     if (mp_cost)
         pay_mp(mp_cost);
@@ -2922,65 +3129,11 @@ bool activate_talent(const talent& tal, dist *target)
     if (hp_cost)
         pay_hp(hp_cost);
 
-    const spret ability_result = _do_ability(abil, fail, target, beam);
-    switch (ability_result)
-    {
-        case spret::success:
-        {
-            ASSERT(!fail);
-            practise_using_ability(abil.ability);
-            _finalize_ability_costs(abil, mp_cost, hp_cost);
-
-            // Ephemeral Shield activates on any invocation with a cost,
-            // even if that's just a cooldown or small amounts of HP.
-            // No rapidly wall-jumping or renaming your ancestor, alas.
-            if (_not_free_religious_ability(abil.ability)
-                && you.has_mutation(MUT_EPHEMERAL_SHIELD))
-            {
-                you.set_duration(DUR_EPHEMERAL_SHIELD, random_range(3, 5));
-                you.redraw_armour_class = true;
-            }
-
-            if (_not_free_religious_ability(abil.ability)
-                && you.unrand_equipped(UNRAND_DRAGONMASK)
-                && there_are_monsters_nearby(true, true, false))
-            {
-                if (x_chance_in_y(10 + 2 * abil.avg_piety_cost(), 100))
-                    _invoke_dragons();
-            }
-
-            // XXX: Merge Dismiss Apostle #1/2/3 into a single count
-            ability_type log_type = abil.ability;
-            if (log_type == ABIL_BEOGH_DISMISS_APOSTLE_2
-                || log_type == ABIL_BEOGH_DISMISS_APOSTLE_3)
-            {
-                log_type = ABIL_BEOGH_DISMISS_APOSTLE_1;
-            }
-
-            count_action(tal.is_invocation ? CACT_INVOKE : CACT_ABIL, log_type);
-            return true;
-        }
-        case spret::fail:
-            if (!testbits(abil.flags, abflag::quiet_fail))
-                mpr("You fail to use your ability.");
-            you.turn_is_over = true;
-            if (mp_cost)
-                refund_mp(mp_cost);
-            if (hp_cost)
-                refund_hp(hp_cost);
-            return false;
-        case spret::abort:
-            crawl_state.zero_turns_taken();
-            if (mp_cost)
-                refund_mp(mp_cost);
-            if (hp_cost)
-                refund_hp(hp_cost);
-            return false;
-        case spret::none:
-        default:
-            die("Weird ability return type");
-            return false;
-    }
+    const spret ability_result = _do_ability(abil, fail, target, beam,
+                                             piety_cost, mp_cost, hp_cost);
+    ASSERT(!(ability_result == spret::success && fail));
+    return handle_post_ability_effects(tal.which, ability_result, piety_cost,
+                                       mp_cost, hp_cost, tal.is_invocation);
 }
 
 /// If the player is stationary, print 'You cannot move.' and return true.
@@ -3022,18 +3175,17 @@ static bool _evoke_staff_of_olgreb(dist *target)
     {
         return false;
     }
-    did_god_conduct(DID_WIZARDLY_ITEM, 10);
     return true;
 }
 
-static vector<monster*> _get_siphon_victims(bool known)
+static vector<monster*> _get_siphon_victims(bool only_known)
 {
     vector<monster*> victims;
     for (monster_near_iterator mi(you.pos(), LOS_NO_TRANS); mi; ++mi)
     {
         if (grid_distance(you.pos(), mi->pos()) <= siphon_essence_range()
             && siphon_essence_affects(**mi)
-            && (you.can_see(**mi) || !known))
+            && (you.aware_of(**mi) || !only_known))
         {
             victims.push_back(*mi);
         }
@@ -3204,6 +3356,14 @@ public:
     }
 };
 
+spret run_ability_uncancel(uncancellable_type kind, int piety_cost,
+                           int mp_cost, int hp_cost)
+{
+    uncancellable uc{kind, piety_cost, mp_cost, hp_cost};
+    bool succeeded = run_uncancel(uc);
+    return succeeded ? spret::success : spret::seen_hups;
+}
+
 /*
  * Use an ability.
  *
@@ -3214,7 +3374,7 @@ public:
  *  or was canceled (spret::abort). Never returns spret::none.
  */
 static spret _do_ability(const ability_def& abil, bool fail, dist *target,
-                         bolt& beam)
+                         bolt& beam, int piety_cost, int mp_cost, int hp_cost)
 {
     // Note: the costs will not be applied until after this switch
     // statement... it's assumed that only failures have returned! - bwr
@@ -3304,14 +3464,15 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
     case ABIL_IMPRINT_WEAPON:
         {
             item_def *wpn = nullptr;
-            auto success = use_an_item_menu(wpn, OPER_ANY, OSEL_ARTEFACT_WEAPON,
+            operation_types oper = OPER_ANY;
+            spret success = use_an_item_menu(wpn, oper, OSEL_ARTEFACT_WEAPON,
                                 "Select an artefact weapon to imprint upon your Paragon.",
                                 [=](){return true;});
 
-            if (success == OPER_NONE)
+            if (success != spret::success)
                 return spret::abort;
 
-            if (god_hates_item(*wpn))
+            if (god_forbids_item(*wpn))
             {
                 mprf(MSGCH_WARN, "%s forbids using such a weapon!",
                      god_name(you.religion).c_str());
@@ -3478,18 +3639,8 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
 
     case ABIL_TSO_CLEANSING_FLAME:
     {
-        targeter_radius hitfunc(&you, LOS_SOLID, 2);
-        {
-            if (stop_attack_prompt(hitfunc, "invoke Cleansing Flame",
-                                   [](const actor *act)
-                                     {
-                                        return act->res_holy_energy() < 3;
-                                     }))
-            {
-                return spret::abort;
-            }
-        }
         fail_check();
+        mpr("You channel a blast of cleansing flame!");
         cleansing_flame(_tso_cleansing_flame_power(),
                         cleansing_flame_source::invocation, you.pos(), &you);
         break;
@@ -3554,14 +3705,14 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
         // XXX: Some invo formula
         you.duration[DUR_FATHOMLESS_SHACKLES] = random_range(15, 25) * BASELINE_DELAY;
         yred_make_blasphemy();
-        invalidate_agrid(true);
+        invalidate_agrid();
         break;
 
     case ABIL_YRED_BIND_SOUL:
     {
         monster* mons = monster_at(beam.target);
 
-        if (mons && you.can_see(*mons) && mons->is_illusion())
+        if (mons->is_illusion())
         {
             fail_check();
             mprf("You attempt to bind %s soul, but %s is merely a clone!",
@@ -3609,7 +3760,6 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
                               10 + random2avg(you.skill(SK_INVOCATIONS, 6), 2),
                               100);
 
-        did_god_conduct(DID_HASTY, 8); // Currently irrelevant.
         break;
 
     case ABIL_OKAWARU_DUEL:
@@ -3681,12 +3831,7 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
         break;
 
     case ABIL_TROG_BROTHERS_IN_ARMS:
-    {
-        int pow = you.piety() + random2(you.piety() / 4);
-        // force a sequence point between random calls
-        pow -= random2(you.piety() / 4);
-        return cast_summon_berserker(pow, fail);
-    }
+        return trog_brothers_in_arms(fail);
 
     case ABIL_SIF_MUNA_FORGET_SPELL:
         if (cast_selective_amnesia() <= 0)
@@ -3700,11 +3845,31 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
         fail_check();
         mpr("You channel some magical energy.");
         you.increase_duration(DUR_CHANNEL_ENERGY,
-            4 + random2avg(you.skill_rdiv(SK_INVOCATIONS, 2, 3), 2), 100);
+            4 + random2avg(you.skill_rdiv(SK_SPELLCASTING, 3, 10), 2), 100);
         break;
 
     case ABIL_SIF_MUNA_DIVINE_EXEGESIS:
         return divine_exegesis(fail);
+
+    case ABIL_SIF_MUNA_REPEAT_EXEGESIS:
+    {
+        unwind_var<bool> exegesis(you.divine_exegesis, true);
+        return cast_a_spell(false, static_cast<spell_type>(you.props[EXEGESIS_SPELL].get_int()), nullptr);
+    }
+
+    case ABIL_XOM_CHAOS_EISEGESIS:
+    {
+        const int contam_cost = _xom_eisegesis_max_contam();
+        if (warn_about_contam_cost(contam_cost))
+            return spret::abort;
+
+        unwind_var<bool> eisegesis(you.chaos_eisegesis, true);
+        spell_type spell = static_cast<spell_type>(you.props[EISEGESIS_SPELL].get_int());
+        spret ret = your_spells(spell, 0, false);
+        if (ret == spret::success)
+            contaminate_player(random_range(contam_cost / 2, contam_cost));
+        return ret;
+    }
 
     case ABIL_ELYVILON_HEAL_SELF:
     {
@@ -3721,13 +3886,25 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
         elyvilon_purification();
         break;
 
-    case ABIL_ELYVILON_HEAL_OTHER:
+    case ABIL_ELYVILON_PACIFY:
     {
+        fail_check();
         int pow = 30 + you.skill(SK_INVOCATIONS, 1);
-        return cast_healing(pow, fail);
+        cast_pacify(beam.target, pow);
+        break;
     }
 
-    case ABIL_ELYVILON_DIVINE_VIGOUR:
+    case ABIL_ELYVILON_DIVINE_ALMS:
+    {
+        fail_check();
+
+        monster* targ = monster_at(beam.target);
+        ASSERT(targ);
+        elyvilon_divine_alms(*targ);
+        return spret::success;
+    }
+
+    case ABIL_ELYVILON_AURA_OF_VIGOUR:
         fail_check();
         elyvilon_divine_vigour();
         break;
@@ -3741,7 +3918,6 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
 
     case ABIL_LUGONU_BANISH:
     {
-        beam.range = you.current_vision;
         const int pow = 68 + you.skill(SK_INVOCATIONS, 3);
 
         direction_chooser_args args;
@@ -3811,13 +3987,13 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
         break;
 
     case ABIL_NEMELEX_TRIPLE_DRAW:
-        return deck_triple_draw(fail);
+        return deck_triple_draw(fail, piety_cost, mp_cost, hp_cost);
 
     case ABIL_NEMELEX_DEAL_FOUR:
         return deck_deal(fail);
 
     case ABIL_NEMELEX_STACK_FIVE:
-        return deck_stack(fail);
+        return deck_stack(fail, piety_cost, mp_cost, hp_cost);
 
     case ABIL_BEOGH_SMITING:
         return your_spells(SPELL_SMITING, _beogh_smiting_power(),
@@ -3898,13 +4074,13 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
     case ABIL_CHEIBRIADOS_SLOUCH:
         return cheibriados_slouch(fail);
 
-    case ABIL_ASHENZARI_CURSE:
-        if (!ashenzari_curse_item())
+    case ABIL_ASHENZARI_BIND:
+        if (!ashenzari_bind_item())
             return spret::abort;
         break;
 
-    case ABIL_ASHENZARI_UNCURSE:
-        if (!ashenzari_uncurse_item())
+    case ABIL_ASHENZARI_SHATTER:
+        if (!ashenzari_shatter_item())
             return spret::abort;
         break;
 
@@ -3917,13 +4093,13 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
     case ABIL_DITHMENOS_PRIMORDIAL_NIGHTFALL:
         return dithmenos_nightfall(fail);
 
-    case ABIL_GOZAG_POTION_PETITION:
-        run_uncancel(UNC_POTION_PETITION, 0);
-        break;
+    case ABIL_GOZAG_PURCHASE_BLESSING:
+        return run_ability_uncancel(UNC_PURCHASE_BLESSING, piety_cost, mp_cost,
+                                    hp_cost);
 
     case ABIL_GOZAG_CALL_MERCHANT:
-        run_uncancel(UNC_CALL_MERCHANT, 0);
-        break;
+        return run_ability_uncancel(UNC_CALL_MERCHANT, piety_cost, mp_cost,
+                                    hp_cost);
 
     case ABIL_GOZAG_BRIBE_BRANCH:
         if (!gozag_bribe_branch())
@@ -4011,10 +4187,10 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
         break;
 
     case ABIL_HEPLIAKLQANA_TRANSFERENCE:
-        return hepliaklqana_transference(fail); // TODO: dist arg
+        return hepliaklqana_transference(beam.target, fail);
 
     case ABIL_HEPLIAKLQANA_TYPE_KNIGHT:
-    case ABIL_HEPLIAKLQANA_TYPE_BATTLEMAGE:
+    case ABIL_HEPLIAKLQANA_TYPE_ELEMENTALIST:
     case ABIL_HEPLIAKLQANA_TYPE_HEXER:
         if (!hepliaklqana_choose_ancestor_type(abil.ability))
             return spret::abort;
@@ -4115,10 +4291,9 @@ static spret _do_ability(const ability_def& abil, bool fail, dist *target,
 
 // Pay piety and time costs, and flush UI for HP/MP costs which have already
 // been paid.
-static void _finalize_ability_costs(const ability_def& abil, int mp_cost, int hp_cost)
+static void _finalize_ability_costs(const ability_def& abil, int piety_cost,
+                                    int mp_cost, int hp_cost)
 {
-    const int piety_cost = abil.piety_cost.cost();
-
     dprf("Cost: mp=%d; hp=%d; piety=%d",
          mp_cost, hp_cost, piety_cost);
 
@@ -4139,10 +4314,8 @@ static void _finalize_ability_costs(const ability_def& abil, int mp_cost, int hp
     // serpent's lash is activated.
     if (abil.flags & abflag::instant)
     {
-        you.turn_is_over = false;
-        you.elapsed_time_at_last_input = you.elapsed_time;
+        player_takes_instant_action();
         fire_final_effects();
-        update_turn_count();
     }
     else if (abil.ability != ABIL_WU_JIAN_WALLJUMP)
         you.turn_is_over = true;
@@ -4286,7 +4459,8 @@ string describe_talent(const talent& tal)
 
     ostringstream desc;
     desc << left
-         << chop_string(ability_name(tal.which), 32)
+         << chop_string(ability_name(tal.which), 31)
+         << " "
          << chop_string(make_cost_description(tal.which), 32)
          << chop_string(failure, 12);
     return trimmed_string(desc.str());
@@ -4326,8 +4500,7 @@ bool player_has_ability(ability_type abil, bool include_unusable)
     if (is_religious_ability(abil))
     {
         // TODO: something less dumb than this?
-        auto god_abils = get_god_abilities(include_unusable, false,
-                                               include_unusable);
+        auto god_abils = get_god_abilities(false, include_unusable);
         return count(god_abils.begin(), god_abils.end(), abil);
     }
 
@@ -4378,9 +4551,15 @@ bool player_has_ability(ability_type abil, bool include_unusable)
     case ABIL_ENKINDLE:
         return you.has_mutation(MUT_MNEMOPHAGE);
     case ABIL_IMBUE_SERVITOR:
-        return you.has_spell(SPELL_SPELLSPARK_SERVITOR);
+        return you.has_spell(SPELL_SPELLSPARK_SERVITOR)
+                || (you.spell_library[SPELL_SPELLSPARK_SERVITOR]
+                    && you_worship(GOD_SIF_MUNA)
+                    && player_has_ability(ABIL_SIF_MUNA_DIVINE_EXEGESIS));
     case ABIL_IMPRINT_WEAPON:
-        return you.has_spell(SPELL_PLATINUM_PARAGON);
+        return you.has_spell(SPELL_PLATINUM_PARAGON)
+                || (you.spell_library[SPELL_PLATINUM_PARAGON]
+                    && you_worship(GOD_SIF_MUNA)
+                    && player_has_ability(ABIL_SIF_MUNA_DIVINE_EXEGESIS));
     // mutations
     case ABIL_DAMNATION:
         return you.get_mutation_level(MUT_HURL_DAMNATION);
@@ -4390,6 +4569,8 @@ bool player_has_ability(ability_type abil, bool include_unusable)
     case ABIL_END_TRANSFORMATION:
         return you.form != you.default_form && !you.transform_uncancellable;
     // TODO: other god abilities
+    case ABIL_XOM_CHAOS_EISEGESIS:
+        return you.attribute[ATTR_XOM_BLESSING] == XOM_BLESSING_CHAOS_EISEGESIS;
     case ABIL_RENOUNCE_RELIGION:
         return !you_worship(GOD_NO_GOD);
     case ABIL_CONVERT_TO_BEOGH:
@@ -4461,6 +4642,7 @@ vector<talent> your_talents(bool include_unusable, bool ignore_piety)
             ABIL_IMBUE_SERVITOR,
             ABIL_IMPRINT_WEAPON,
             ABIL_END_TRANSFORMATION,
+            ABIL_XOM_CHAOS_EISEGESIS,
             ABIL_RENOUNCE_RELIGION,
             ABIL_CONVERT_TO_BEOGH,
             ABIL_EVOKE_BLINK,
@@ -4480,11 +4662,8 @@ vector<talent> your_talents(bool include_unusable, bool ignore_piety)
 
 
     // player_has_ability will just brute force these anyways (TODO)
-    for (ability_type abil : get_god_abilities(include_unusable, ignore_piety,
-                                               include_unusable))
-    {
+    for (ability_type abil : get_god_abilities(ignore_piety, include_unusable))
         _add_talent(talents, abil);
-    }
 
     // Side effect alert!
     // Find hotkeys for the non-hotkeyed talents. (XX: how does this relate
@@ -4652,11 +4831,11 @@ int find_ability_slot(const ability_type abil, char firstletter)
     case ABIL_RU_SACRIFICE_FORMS:
     case ABIL_RU_REJECT_SACRIFICES:
     case ABIL_HEPLIAKLQANA_TYPE_KNIGHT:
-    case ABIL_HEPLIAKLQANA_TYPE_BATTLEMAGE:
+    case ABIL_HEPLIAKLQANA_TYPE_ELEMENTALIST:
     case ABIL_HEPLIAKLQANA_TYPE_HEXER:
     case ABIL_HEPLIAKLQANA_IDENTITY: // move this?
-    case ABIL_ASHENZARI_CURSE:
-    case ABIL_ASHENZARI_UNCURSE:
+    case ABIL_ASHENZARI_BIND:
+    case ABIL_ASHENZARI_SHATTER:
     case ABIL_MAKHLEB_BRAND_SELF_1:
     case ABIL_MAKHLEB_BRAND_SELF_2:
     case ABIL_MAKHLEB_BRAND_SELF_3:
@@ -4721,8 +4900,7 @@ int find_ability_slot(const ability_type abil, char firstletter)
 }
 
 
-vector<ability_type> get_god_abilities(bool ignore_silence, bool ignore_piety,
-                                       bool ignore_penance)
+vector<ability_type> get_god_abilities(bool ignore_piety, bool ignore_penance)
 {
     vector<ability_type> abilities;
     if (you_worship(GOD_RU) && you.props.exists(AVAILABLE_SAC_KEY))
@@ -4739,40 +4917,9 @@ vector<ability_type> get_god_abilities(bool ignore_silence, bool ignore_piety,
     if (you_worship(GOD_ASHENZARI))
     {
         if (you.props.exists(AVAILABLE_CURSE_KEY))
-            abilities.push_back(ABIL_ASHENZARI_CURSE);
+            abilities.push_back(ABIL_ASHENZARI_BIND);
         if (ignore_piety || you.raw_piety > ASHENZARI_BASE_PIETY )
-            abilities.push_back(ABIL_ASHENZARI_UNCURSE);
-    }
-    // XXX: should we check ignore_piety?
-    if (you_worship(GOD_HEPLIAKLQANA)
-        && piety_rank() >= 2 && !you.props.exists(HEPLIAKLQANA_ALLY_TYPE_KEY))
-    {
-        for (int anc_type = ABIL_HEPLIAKLQANA_FIRST_TYPE;
-             anc_type <= ABIL_HEPLIAKLQANA_LAST_TYPE;
-             ++anc_type)
-        {
-            abilities.push_back(static_cast<ability_type>(anc_type));
-        }
-    }
-
-    if (!ignore_silence && you.is_silenced())
-    {
-        if (have_passive(passive_t::wu_jian_wall_jump))
-            abilities.push_back(ABIL_WU_JIAN_WALLJUMP);
-        return abilities;
-    }
-
-    // Remaining abilities are unusable if silenced.
-    if (you_worship(GOD_NEMELEX_XOBEH))
-    {
-        for (int deck = ABIL_NEMELEX_FIRST_DECK;
-             deck <= ABIL_NEMELEX_LAST_DECK;
-             ++deck)
-        {
-            abilities.push_back(static_cast<ability_type>(deck));
-        }
-        if (!you.props[NEMELEX_STACK_KEY].get_vector().empty())
-            abilities.push_back(ABIL_NEMELEX_DRAW_STACK);
+            abilities.push_back(ABIL_ASHENZARI_SHATTER);
     }
 
     for (const auto& power : get_god_powers(you.religion))
