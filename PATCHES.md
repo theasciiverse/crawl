@@ -37,12 +37,22 @@ its Makefile.
   into its install folder), so the data beside it was not found.
 - musl: no backtraces in crash reports on Linux without glibc (`crash.cc`),
   since musl has no `execinfo.h`.
+- Windows: the player's files go to `%APPDATA%\crawl` (`initfile.cc`),
+  not the folder crawl is started in, which av sets to the install
+  folder that an update replaces. `CRAWL_DIR`, `-dir` and `-rc` work as
+  before. (Since v0.35.0-av.2.)
 
 ## Packaging (new files)
 
 - `asciiverse/build.sh`: static Linux build in Alpine (musl, ncursesw
   static), macOS builds per architecture with the system ncurses and
-  upstream's `MAC_TARGET`; both leave `out/crawl` with the binary and
+  upstream's `MAC_TARGET`, and Windows x64 and ARM64 (since
+  v0.35.0-av.2) cross-compiled on Linux with `CROSSHOST`, as upstream's
+  CI builds its Windows console edition: `x86_64-w64-mingw32` from
+  MinGW-w64, `aarch64-w64-mingw32` from llvm-mingw (release 20261202,
+  pinned by checksum in the workflow), crawl's bundled Lua, SQLite, zlib
+  and PCRE, drawing through the Windows console (`libw32c.cc`), no curses;
+  all leave `out/crawl` with the binary (`crawl.exe` on Windows) and
   `dat/`, `docs/` and `settings/` (upstream's `install-data`). The version
   string comes from `util/release_ver`, written by the script, because our
   tags are not upstream's and CI clones are shallow.
@@ -50,7 +60,9 @@ its Makefile.
   in `/usr/bin`, data in `/usr/share/crawl`, the man page, no menu entry.
 - `asciiverse/record-preview.py` and `asciiverse/crawl.cast`: the catalog
   preview, a Minotaur Fighter on seed 7 exploring and fighting on D:1.
-- `.github/workflows/release.yml`: builds all of it on a tag.
+- `.github/workflows/release.yml`: builds all of it on a tag; both macOS
+  architectures on the Intel runner (the arm64 ones were often not
+  available).
 
 ## Removed
 
@@ -63,16 +75,6 @@ its Makefile.
 ## Not built
 
 - Tiles and webtiles.
-- Windows. Upstream ships a win32 console build: its CI cross-compiles it
-  on Ubuntu with MinGW (`make CROSSHOST=i686-w64-mingw32
-  package-windows-console`, bundled Lua, SQLite, zlib and PCRE, the
-  Windows console through `libw32c.cc` instead of curses). A Windows
-  target here would take that job for `x86_64-w64-mingw32`, packed as
-  `crawl-x86_64-pc-windows-msvc.zip` or similar, and one more change: the
-  XDG patch above is Unix only, so on Windows the player files would stay
-  in `saves/` and `morgue/` under the folder crawl is started in, which
-  av sets to the install folder that an update replaces; they would need
-  to move to `%APPDATA%`.
 
 ## Ours
 

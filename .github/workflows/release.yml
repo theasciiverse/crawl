@@ -1,7 +1,8 @@
 # Builds Dungeon Crawl Stone Soup (console) for the Asciiverse catalog and
 # as system packages.
 #
-# For av: one archive per target, named crawl-<target>.tar.gz, plus a
+# For av: one archive per target, named crawl-<target>.tar.gz (.zip on
+# Windows), plus a
 # SHA256SUMS file, attached to a GitHub release (hub/catalog/SCHEMA.md,
 # release.source = "github"). Each archive holds the crawl binary with
 # dat/, docs/ and settings/ beside it, and LICENSE; av launches crawl.
@@ -10,8 +11,10 @@
 #
 # Tags look like v0.34.1-av.1: upstream's version, then our packaging
 # release. Linux builds are fully static (Alpine, musl); macOS builds both
-# architectures on one runner. Lua, SQLite and zlib are crawl's bundled
-# contribs (submodules). No Windows build yet: see PATCHES.md.
+# architectures on the Intel runner. Windows x64 and ARM64: the console
+# edition (drawing through the Windows console), cross-compiled on Linux.
+# Lua, SQLite and zlib (and on Windows PCRE) are crawl's bundled contribs
+# (submodules).
 
 name: release
 
@@ -83,7 +86,9 @@ jobs:
         include:
           - { target: x86_64-apple-darwin, arch: x86_64 }
           - { target: aarch64-apple-darwin, arch: arm64 }
-    runs-on: macos-15
+    # Intel runner for both: the arm64 ones were often not available,
+    # and MAC_TARGET builds either architecture there
+    runs-on: macos-15-intel
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
@@ -113,8 +118,62 @@ jobs:
           name: ${{ matrix.target }}
           path: dist/*
 
+  windows:
+    # cross-compiled on Linux, as upstream's CI builds its Windows console
+    # edition: MinGW-w64 for x64, llvm-mingw for ARM64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-gnu, host: x86_64-w64-mingw32 }
+          - { target: aarch64-pc-windows-gnu, host: aarch64-w64-mingw32 }
+    runs-on: ubuntu-24.04
+    env:
+      LLVM_MINGW: llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64
+      LLVM_MINGW_SHA256: a6e2251b0e80035795726afe6b8f5be7c095826ff28434188ce18c4b82f0802b
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Contribs
+        run: git submodule update --init --depth 1 crawl-ref/source/contrib/lua crawl-ref/source/contrib/sqlite crawl-ref/source/contrib/zlib crawl-ref/source/contrib/pcre
+
+      - name: Toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bison flex python3-yaml zip >/dev/null
+          if [ "${{ matrix.host }}" = x86_64-w64-mingw32 ]; then
+            sudo apt-get install -y -qq g++-mingw-w64-x86-64 >/dev/null
+          else
+            curl -fsSL -o "$RUNNER_TEMP/llvm-mingw.tar.xz" \
+              "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/$LLVM_MINGW.tar.xz"
+            echo "$LLVM_MINGW_SHA256  $RUNNER_TEMP/llvm-mingw.tar.xz" | sha256sum -c
+            tar -xJf "$RUNNER_TEMP/llvm-mingw.tar.xz" -C "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Build
+        run: |
+          v="${TAG#v}"; export CRAWL_VERSION="${v%%-av.*}"
+          CROSSHOST=${{ matrix.host }} sh asciiverse/build.sh
+          file out/crawl/crawl.exe
+          ${{ matrix.host }}-objdump -p out/crawl/crawl.exe | sed -n 's/^[[:space:]]*DLL Name: /  /p'
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp LICENSE out/crawl/
+          (cd out/crawl && zip -qr "../../dist/$ID-${{ matrix.target }}.zip" .)
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+
   release:
-    needs: [linux, macos]
+    needs: [linux, macos, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4

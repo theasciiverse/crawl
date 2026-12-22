@@ -4759,6 +4759,18 @@ void get_system_environment()
     }
 #endif
 
+#if defined(TARGET_OS_WINDOWS) && !defined(DGAMELAUNCH) && !defined(SAVE_DIR_PATH)
+    // Asciiverse: on Windows the player's files live in %APPDATA%\crawl,
+    // not in the folder crawl is started in, which is the install folder
+    // that an update replaces.
+    if (SysEnv.crawl_dir.empty())
+    {
+        const string appdata = check_string(getenv("APPDATA"));
+        if (!appdata.empty())
+            SysEnv.crawl_dir = catpath(mb_to_utf8(appdata), "crawl");
+    }
+#endif
+
 #if defined(TARGET_OS_MACOSX) && !defined(DGAMELAUNCH)
     if (SysEnv.crawl_dir.empty())
     {
